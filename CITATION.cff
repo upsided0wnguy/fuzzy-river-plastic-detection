@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+message: "If you use this code, please cite it as below."
+title: "Fuzzy Confidence Refinement for Floating River Plastic Detection Under Glare and Turbid Water"
+type: software
+license: MIT
+authors:
+  - family-names: Mohaimin
+    given-names: Nabil
+  - family-names: Rahman
+    given-names: Md. Ashiqur
+  - family-names: Sadia
+    given-names: Mst.
+  - family-names: Nabila
+    given-names: Nusrat Jahan
+  - family-names: Lorin
+    given-names: Shajnin Akter
+keywords:
+  - floating litter detection
+  - river plastic
+  - YOLOv8
+  - Mamdani fuzzy inference

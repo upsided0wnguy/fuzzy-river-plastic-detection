@@ -1,0 +1,15 @@
+# Install PyTorch FIRST, built for your GPU. RTX 50-series cards (e.g. RTX 5060 Ti) need a
+# build for CUDA 12.8 or newer:
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+# Then:
+#   pip install -r requirements.txt
+
+ultralytics>=8.3.0
+opencv-python>=4.8
+numpy>=1.24
+pandas>=2.0
+matplotlib>=3.7
+pyyaml>=6.0
+pillow>=10.0
+tqdm>=4.65
+scikit-fuzzy>=0.4.2   # only used by tests/test_fuzzy_vs_skfuzzy.py (cross-check)

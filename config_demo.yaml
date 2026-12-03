@@ -1,0 +1,65 @@
+# Smoke-test configuration: synthetic data from scripts/00_make_demo_data.py, tiny training run.
+# Use it to check your environment before the real experiment:  run_demo.bat
+
+paths:
+  raw_dataset: data/raw/demo
+  dataset: data/yolo_demo
+  runs: runs_demo
+  weights: weights_demo
+  outputs: outputs_demo
+
+dataset:
+  class_name: plastic
+  keep_classes: null
+  split: [0.70, 0.15, 0.15]
+  group_regex: null
+  use_source_splits: false
+  seed: 42
+
+detector:
+  models: [yolov8n.pt]
+  imgsz: 640
+  epochs: 12
+  patience: 50
+  batch: 8
+  workers: 2
+  device: "0"            # set to "cpu" if you have no GPU
+  low_conf: 0.05
+  nms_iou: 0.6
+  max_det: 100
+  plots: false
+
+features:
+  glare_v_min: 0.90
+  glare_s_max: 0.15
+  ring_scale: 2.0
+  contrast_scale: 50.0
+  size_log_min: -5.0
+  size_log_max: -1.0
+  brown_h_min: 8
+  brown_h_max: 35
+  brown_s_min: 0.15
+  brown_v_min: 0.15
+  brown_v_max: 0.90
+  turbidity_brown_weight: 0.7
+  max_side: 960
+
+fuzzy:
+  universe_points: 101
+  tie_break: 0.001
+  confidence_breakpoints: [0.25, 0.55]
+  confidence_width: 0.10
+
+evaluation:
+  iou: 0.5
+  b1_threshold: 0.25
+  subsets: [All, Normal, Glare, Turbid]
+
+conditions:
+  glare_quantile: 0.80
+  turbid_quantile: 0.80
+
+tuning:
+  random_iterations: 150
+  refine_iterations: 100
+  seed: 0

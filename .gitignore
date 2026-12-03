@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# Data downloaded or built by the pipeline (images come from Zenodo or the GitHub release)
+data/yolo/
+data/yolo_*/
+data/raw/
+data/source/data/raw/
+data/source/downloads/
+
+# Training runs, weights and new outputs (trained weights are published as release files)
+runs/
+runs_*/
+weights/*.pt
+weights_*/
+outputs/
+outputs_*/
+*.pt
+release/
+
+# LaTeX build files
+paper/*.aux
+paper/*.log
+paper/*.out
+paper/*.synctex.gz
+
+# Operating system and editors
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/

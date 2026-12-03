@@ -1,0 +1,72 @@
+# -----------------------------------------------------------------------------
+# Fuzzy Confidence Refinement for Floating River Plastic Detection
+# Main configuration. Relative paths are relative to this project folder.
+# -----------------------------------------------------------------------------
+
+paths:
+  raw_dataset: data/source          # filled by tools/download_data.py; the original runs used
+                                    # C:/ML_Workspace/litter_xsite (any VOC/YOLO/COCO folder also works)
+  dataset: data/yolo               # YOLO-format dataset written by step 01
+  runs: runs                       # Ultralytics training runs
+  weights: weights                 # best.pt of every detector is copied here
+  outputs: outputs                 # detections, features, tables and figures
+
+dataset:
+  class_name: plastic          # every kept source class is merged into this single class
+  keep_classes: null           # e.g. [bottle, can]; null keeps every source class
+  split: [0.70, 0.15, 0.15]    # train / val / test
+  group_regex: null            # optional: regex whose first group names a video or location,
+                               # e.g. "^(.+?)_\\d+$" keeps all frames of one video in one split
+  use_source_splits: false     # true = keep the dataset's own train/val/test folders
+  seed: 42
+  # litter_xsite projects only (detected automatically from data/manifests + data/splits.json):
+  litter_sites: [tudgv, oostpoort, jakarta]   # training sites; their paper split is kept as is
+  max_side: 1920               # images with a longer side are shrunk on import (Oostpoort is 3840 px)
+
+detector:
+  models: [yolov8n.pt, yolov8s.pt]   # COCO-pretrained weights, downloaded automatically
+  imgsz: 1280                  # litter is small (a third of Jakarta's boxes are < 32 px); 640 loses it
+  epochs: 100
+  patience: 20                 # early stopping
+  batch: 8                     # RTX 5060 Ti 16 GB at 1280 px; use 16 at 640 px
+  workers: 4
+  device: "0"                  # "0" = first GPU, "cpu" = CPU only
+  low_conf: 0.05               # candidate pool handed to the fuzzy stage
+  nms_iou: 0.6
+  max_det: 100
+  plots: true
+
+features:
+  glare_v_min: 0.90            # HSV value above which a pixel may be glare
+  glare_s_max: 0.15            # HSV saturation below which a pixel may be glare
+  ring_scale: 2.0              # contrast ring = box enlarged 2x, minus the box
+  contrast_scale: 50.0         # CIELAB distance that maps to contrast 1.0
+  size_log_min: -5.0           # log10(box area / image area) that maps to 0
+  size_log_max: -1.0           # ... and to 1
+  brown_h_min: 8               # brown-yellow hue band, OpenCV hue units (0-179)
+  brown_h_max: 35
+  brown_s_min: 0.15
+  brown_v_min: 0.15
+  brown_v_max: 0.90
+  turbidity_brown_weight: 0.7  # t = 0.7 * brown share + 0.3 * mean saturation
+  max_side: 960                # features use a pixel subsample of at most 960 px (4x faster at 1080p); 0 = full
+
+fuzzy:
+  universe_points: 101
+  tie_break: 0.001                      # final score = p + 0.001 * c
+  confidence_breakpoints: [0.25, 0.55]  # Low|Medium and Medium|High for detector confidence
+  confidence_width: 0.10
+
+evaluation:
+  iou: 0.5
+  b1_threshold: 0.25
+  subsets: [All, Normal, Glare, Turbid, "site:tudgv", "site:oostpoort", "site:jakarta"]
+
+conditions:
+  glare_quantile: 0.80         # top 20% of image glare (val + test) -> Glare subset
+  turbid_quantile: 0.80        # top 20% of image turbidity -> Turbid subset
+
+tuning:
+  random_iterations: 300       # random-search candidates around the hand-designed MFs
+  refine_iterations: 200       # evolutionary refinement steps
+  seed: 0

@@ -1,0 +1,410 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+% The preceding line is only needed to identify funding in the first footnote. If that is unneeded, please comment it out.
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithmic}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{url}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+\begin{document}
+
+\title{Fuzzy Confidence Refinement for Floating River Plastic Detection Under Glare and Turbid Water}
+
+% Author order follows the team list of the project proposal; reorder if needed.
+% Add each author's e-mail address or ORCID as a fourth line if your course asks for it.
+\author{\IEEEauthorblockN{1\textsuperscript{st} Nabil Mohaimin}
+\IEEEauthorblockA{\textit{Dept. of Computer Science and Engineering} \\
+\textit{Bangladesh University of Business and Technology}\\
+Dhaka, Bangladesh}
+\and
+\IEEEauthorblockN{2\textsuperscript{nd} Md. Ashiqur Rahman}
+\IEEEauthorblockA{\textit{Dept. of Computer Science and Engineering} \\
+\textit{Bangladesh University of Business and Technology}\\
+Dhaka, Bangladesh}
+\and
+\IEEEauthorblockN{3\textsuperscript{rd} Mst. Sadia}
+\IEEEauthorblockA{\textit{Dept. of Computer Science and Engineering} \\
+\textit{Bangladesh University of Business and Technology}\\
+Dhaka, Bangladesh}
+\and
+\IEEEauthorblockN{4\textsuperscript{th} Nusrat Jahan Nabila}
+\IEEEauthorblockA{\textit{Dept. of Computer Science and Engineering} \\
+\textit{Bangladesh University of Business and Technology}\\
+Dhaka, Bangladesh}
+\and
+\IEEEauthorblockN{5\textsuperscript{th} Shajnin Akter Lorin}
+\IEEEauthorblockA{\textit{Dept. of Computer Science and Engineering} \\
+\textit{Bangladesh University of Business and Technology}\\
+Dhaka, Bangladesh}
+}
+
+\maketitle
+
+\begin{abstract}
+Camera-based monitoring of floating river litter relies on object detectors whose candidate boxes are kept or dropped with one confidence threshold, although reflections, natural debris and small, low-contrast items change what a given score means from site to site. This paper studies whether a Mamdani fuzzy inference system can rescore the candidate boxes of a YOLOv8 detector from five interpretable cues: detector confidence, specular glare in the box, water turbidity, relative box size and colour contrast with the surrounding water. A base of 14 rules is tested with membership functions set from training-data percentiles and with membership functions tuned on validation data by random search and an evolution strategy. Both versions are compared with the detector at its default and at a validation-tuned threshold on 2,589 images with 20,259 annotated items from two Dutch canals and five waterways in Jakarta. The hand-designed version lowered F1 for YOLOv8n and YOLOv8s by 0.041 and 0.022, because its rescue rules promoted low-confidence boxes, most of them false. The tuned version matched the tuned threshold in F1 for both detectors and, with YOLOv8n, reduced false positives per image by 23 percent overall and by 37 percent on glare-dominated images, where F1 rose from 0.675 to 0.736. Analysis of the tuned rules shows that they switched off the glare and turbidity cues and acted as a size-aware threshold, which helped on the canals but not in the dense Jakarta scenes. The layer adds about 13 ms per image.
+\end{abstract}
+
+\begin{IEEEkeywords}
+floating litter detection, river plastic, YOLOv8, Mamdani fuzzy inference, confidence rescoring, interpretable machine learning, evolution strategy
+\end{IEEEkeywords}
+
+\section{Introduction}
+Plastic waste that escapes collection is a global pollution problem: a recent municipality-level inventory estimates that 52.1~Mt of macroplastic waste entered the unmanaged environment in 2020~\cite{cottom2024}. Rivers and urban canals carry part of this waste, and fixed cameras combined with deep-learning detectors are increasingly used to count floating litter~\cite{jia2024,jia2026,kataoka2024}. Their weak point is transfer. Studies of camera-based litter detection report false detections on waves, organic material and reflections of banks and bridges~\cite{jia2024}, misdetections on reflective elements of the river surface and on water hyacinth~\cite{jia2026}, natural objects mistaken for plastic~\cite{kataoka2024}, and small or transparent items that are missed~\cite{jia2026}.
+
+In deployment, the candidate boxes of a detector are kept or dropped with one confidence threshold, and the choice of this threshold directly shapes the performance that users see~\cite{kuzucu2024}. A single global threshold treats a box with confidence 0.4 on a patch of sky reflection in the same way as a box with confidence 0.4 on a distinct bottle in clear water. A human operator would discount the first and trust the second. This kind of graded, rule-based judgement is what fuzzy inference systems express well, and fuzzy rules are one of the more readable routes to explainable decision layers~\cite{cao2024,tanveer2024}.
+
+This paper asks whether such a layer helps in practice. We place a Mamdani fuzzy inference system (FIS) after a YOLOv8 detector~\cite{yolov8}. It rescores every candidate box from its detector confidence and four cues that can be computed in a few milliseconds: specular glare inside the box, turbidity of the water, the relative size of the box and its colour contrast with the surrounding water. The contributions are:
+\begin{enumerate}
+\item a 14-rule Mamdani rescoring layer for detector candidates whose cues and rules are stated in plain language and which adds about 13~ms per 1080p frame;
+\item tuning of the twelve membership-function parameters on validation data by random search and a (1+1) evolution strategy, with the rule base held fixed so that the tuned system stays readable;
+\item a cross-site evaluation with two detectors, three sites, glare and turbidity subsets, an ablation and a rule-level analysis that shows when the layer helps, when it hurts and what the tuned rules actually do.
+\end{enumerate}
+The results are mixed, and we report them as they are: the hand-designed system made detection worse, and the tuned system helped mainly the smaller detector on two canal sites.
+
+\section{Related Work}
+\subsection{Camera-Based Detection of Floating Litter}
+Jia \textit{et al.}~\cite{jia2023} released the TU Delft--Green Village (TUD-GV) dataset of 9,473 images from semi-controlled experiments in a drainage canal and found that image classifiers lose much of their accuracy when the camera setup changes. In~\cite{jia2024}, they pre-trained a ResNet50 backbone with self-supervised learning on unlabelled image tiles and fine-tuned a Faster R-CNN detector on labelled images from Delft and Jakarta, which generalised better to unseen locations. Their flux-estimation framework~\cite{jia2026} missed small and transparent items in the Saigon River; sliced inference recovered small items but added many false positives. Kataoka \textit{et al.}~\cite{kataoka2024} trained YOLOv8 instance-segmentation models on frames from bridge-mounted cameras on seven Japanese rivers and reported more than 100 false positives per 1,000 test images, some of them natural objects of similar shape and colour. These studies improve the detector or its training data; our layer leaves the trained detector unchanged and acts on its output.
+
+\subsection{Real-Time Detectors}
+We use YOLOv8~\cite{yolov8}, whose implementation exposes every candidate box and its score. Later designs improve the network itself: YOLOv9 introduces programmable gradient information~\cite{yolov9}, YOLOv10 trains without non-maximum suppression through consistent dual label assignments~\cite{yolov10}, and RT-DETR brings transformer detectors to real-time speed~\cite{rtdetr}. All of them still output scored boxes that must be thresholded, so a rescoring layer applies to them as well.
+
+\subsection{Calibration and Operating Thresholds}
+Calibration aims to make a confidence score match the probability that a detection is correct. Popordanoska \textit{et al.}~\cite{popordanoska2024} adapted the definition of calibration error to object detection and proposed a consistent estimator. Kuzucu \textit{et al.}~\cite{kuzucu2024} argued that detectors should be evaluated on thresholded detections, as they are used in practice, and showed that post-hoc calibrators fitted on in-distribution validation data, such as Platt scaling and isotonic regression, are strong baselines that lose some of their benefit under large domain shift. These calibrators map a score to a new score from the score alone. The layer studied here conditions on image and box context, and its decision rules can be read.
+
+\subsection{Fuzzy Systems and Deep Learning}
+Fuzzy rule-based systems describe decisions in linguistic terms and are widely used to make learned systems interpretable~\cite{cao2024}; fuzzy deep learning combines neural feature learning with fuzzy reasoning to handle imprecise data~\cite{tanveer2024}. Most such work builds fuzzy elements into the network. Here a small Mamdani system sits on top of an unmodified detector, so the two parts can be tested separately.
+
+\section{Method}
+\subsection{Overview}
+Fig.~\ref{fig:pipeline} shows the pipeline. YOLOv8 produces candidate boxes with confidence $c \ge 0.05$ (non-maximum suppression at IoU 0.6, at most 100 boxes per image). For each box, four cues $g$, $t$, $s$ and $k$ are computed; the FIS maps $(c, g, t, s, k)$ to a plastic likelihood $p \in [0,1]$, and a box is kept if its final score $r = p + 0.001\,c$ reaches a threshold $\tau$ chosen on validation data. The small confidence term only orders boxes that receive the same $p$.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[font=\footnotesize, node distance=6mm and 4.5mm,
+  box/.style={draw, rounded corners=2pt, align=center, minimum height=9mm, text width=21mm, inner sep=2pt},
+  arr/.style={-{Stealth[length=1.8mm]}, thick}]
+\node[box] (img) {Camera frame};
+\node[box, right=of img] (det) {YOLOv8 detector};
+\node[box, right=of det] (cand) {Candidates\\$c \ge 0.05$};
+\node[box, below=of cand] (cue) {Cues $g, t, s, k$\\(Section~III-B)};
+\node[box, left=of cue] (fis) {Mamdani FIS\\14 rules $\rightarrow p$};
+\node[box, left=of fis] (dec) {Keep box if\\$p + 0.001\,c \ge \tau$};
+\node[box, dashed, below=of fis, text width=50mm] (val) {Validation set: tune membership\\functions (P2) and threshold $\tau$};
+\draw[arr] (img) -- (det);
+\draw[arr] (det) -- (cand);
+\draw[arr] (cand) -- (cue);
+\draw[arr] (cue) -- (fis);
+\draw[arr] (fis) -- (dec);
+\draw[arr, dashed] (val) -- (fis);
+\draw[arr, dashed] (val.west) -| (dec.south);
+\end{tikzpicture}
+\caption{Pipeline. Solid arrows run for every frame; dashed arrows are offline steps on validation data. The confidence $c$ is passed to the FIS together with the four cues.}
+\label{fig:pipeline}
+\end{figure}
+
+\subsection{Cues}
+All cues lie in $[0,1]$ and are computed on a copy of the frame downscaled so that its longer side is at most 960~px. Let $B$ be the set of box pixels, $I$ the frame and $V(x)$, $S(x)$ the HSV value and saturation of pixel $x$, both in $[0,1]$.
+
+\textit{Glare} is the share of box pixels that are bright and nearly colourless,
+\begin{equation}
+g = \frac{1}{|B|}\sum_{x \in B} \mathbf{1}\left[V(x) \ge 0.9 \,\wedge\, S(x) \le 0.15\right].
+\label{eq:glare}
+\end{equation}
+
+\textit{Turbidity} is one value per image, computed on the water area $W$ (the frame minus all candidate boxes),
+\begin{equation}
+t = 0.7\,\frac{1}{|W|}\sum_{x \in W} \mathbf{1}\left[x \in \mathcal{Y}\right] + 0.3\,\frac{1}{|W|}\sum_{x \in W} S(x),
+\label{eq:turbidity}
+\end{equation}
+where $\mathcal{Y}$ is the set of brown-yellow pixels: hue between $16^\circ$ and $70^\circ$, $S \ge 0.15$ and $0.15 \le V \le 0.9$.
+
+\textit{Size} is the log-scaled relative area,
+\begin{equation}
+s = \min\!\left(1, \max\!\left(0, \tfrac{1}{4}\left(\log_{10}\tfrac{|B|}{|I|} + 5\right)\right)\right),
+\label{eq:size}
+\end{equation}
+so that $s=0$ for a box covering $10^{-5}$ of the frame and $s=1$ for one covering a tenth.
+
+\textit{Contrast} compares the mean CIELAB colour $\mu_B$ of the box with the mean colour $\mu_R$ of a ring obtained by enlarging the box twofold about its centre and removing the box itself,
+\begin{equation}
+k = \min\!\left(1, \lVert \mu_B - \mu_R \rVert_2 / 50\right).
+\label{eq:contrast}
+\end{equation}
+
+\subsection{Membership Functions and Inference}
+Each input has two or three linguistic terms that form a Ruspini partition of trapezoids $\mathrm{trap}(x; a, b, c, d)$. A two-term input with breakpoint $b$ and half-width $w$ has
+\begin{equation}
+\begin{aligned}
+\mu_{\mathrm{Low}}(x) &= \mathrm{trap}(x; 0, 0, b-w, b+w),\\
+\mu_{\mathrm{High}}(x) &= \mathrm{trap}(x; b-w, b+w, 1, 1),
+\end{aligned}
+\label{eq:mf}
+\end{equation}
+and a three-term input with breakpoints $b_1 < b_2$ adds the middle term $\mathrm{trap}(x; b_1-w, b_1+w, b_2-w, b_2+w)$. The terms are Low, Medium and High for $c$; Low and High for $g$ and $k$; Clear and Murky for $t$; and Tiny, Small and Large for $s$. The output $p$ has triangular terms Low $(0,0,0.5)$, Medium $(0,0.5,1)$ and High $(0.5,1,1)$. The rules of Table~\ref{tab:rules} use the minimum for AND and for implication and the maximum for aggregation, and the aggregated set $\mu(y)$ is defuzzified by its centroid on 101 points $y_j$,
+\begin{equation}
+p = \frac{\sum_j y_j\, \mu(y_j)}{\sum_j \mu(y_j)}.
+\label{eq:centroid}
+\end{equation}
+The rules cover every combination of input terms, so at least one rule fires for every box.
+
+\begin{table}[t]
+\caption{Rule Base of the Fuzzy Layer}
+\label{tab:rules}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}l>{\raggedright\arraybackslash}p{37mm}l>{\raggedright\arraybackslash}p{24mm}@{}}
+\toprule
+Rule & IF & THEN $p$ & Intent\\
+\midrule
+R1 & $c$ High $\wedge$ $g$ Low & High & confident, no glare\\
+R2 & $c$ High $\wedge$ $g$ High $\wedge$ $k$ High & High & bright object that stands out\\
+R3 & $c$ Medium $\wedge$ $g$ High $\wedge$ $k$ Low & Low & likely sun glint\\
+R4 & $c$ Low $\wedge$ $t$ Murky $\wedge$ $s$ Small $\wedge$ $k$ High & Medium & faded item in murky water\\
+R5 & $c$ Low $\wedge$ $t$ Clear & Low & weak, clear water\\
+R6 & $s$ Tiny $\wedge$ $k$ Low & Low & wave crest or noise\\
+R7 & $c$ High $\wedge$ $g$ High $\wedge$ $k$ Low & Medium & confident, blends into glare\\
+R8 & $c$ Medium $\wedge$ $g$ Low $\wedge$ $k$ High & High & distinct object\\
+R9 & $c$ Medium $\wedge$ $g$ Low $\wedge$ $k$ Low & Medium & ambiguous\\
+R10 & $c$ Medium $\wedge$ $g$ High $\wedge$ $k$ High & Medium & distinct but glary\\
+R11 & $c$ Medium $\wedge$ $t$ Murky $\wedge$ $k$ High & High & distinct in murky water\\
+R12 & $c$ Low $\wedge$ $t$ Murky $\wedge$ $s$ Large $\wedge$ $k$ High & Medium & large item, murky water\\
+R13 & $c$ Low $\wedge$ $t$ Murky $\wedge$ $s$ Tiny $\wedge$ $k$ High & Low & speck in murky water\\
+R14 & $c$ Low $\wedge$ $t$ Murky $\wedge$ $k$ Low & Low & weak and faint\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Hand-Designed Membership Functions (P1)}
+The confidence breakpoints were fixed at 0.25 and 0.55 with $w = 0.10$. The size breakpoints are the 33rd and 66th percentiles of $s$ over training-set candidates, and the contrast and turbidity breakpoints are the medians of $k$ over training candidates and of $t$ over training images. Because the training median of $g$ is close to zero, glare uses a default breakpoint of 0.10 with $w = 0.08$. Table~\ref{tab:crossovers} lists the resulting crossover points.
+
+\subsection{Tuned Membership Functions (P2)}
+With the rules fixed, the twelve parameters ($b_1$, $b_2$ and $w$ for $c$ and $s$; $b$ and $w$ for $g$, $t$ and $k$) are tuned to maximise validation F1 at the best threshold. Each parameter is limited to a plausible range; for example, the glare breakpoint lies in $[0.02, 0.70]$ and the turbidity breakpoint in $[0.05, 0.90]$. The search draws 300 random candidates, half uniformly within the ranges and half from a Gaussian around P1, and then runs 200 steps of a (1+1) evolution strategy whose Gaussian step size grows by a factor of 1.22 after an improvement and shrinks by 0.95 otherwise, which holds the success rate near one in five. Each evaluation rescores all validation candidates; the 500 evaluations take about 2.5~s.
+
+\subsection{Baselines and Thresholds}
+B1 is YOLOv8 at the default confidence threshold of 0.25. B2 is YOLOv8 with the threshold that maximises validation F1. P1 and P2 rescore the same candidate pool, and their thresholds also maximise validation F1.
+
+\section{Experimental Setup}
+\subsection{Data}
+We use three public sites from the collection of Jia \textit{et al.}~\cite{jia2024} (Table~\ref{tab:data}). TUD-GV~\cite{jia2023,zenodo_tudgv} comes from semi-controlled experiments with action cameras and a phone over a drainage canal at TU Delft in 2021. Oostpoort~\cite{zenodo_oostpoort} consists of time-lapse images from action cameras mounted outside the windows of a tower over a canal in Delft, taken over 26 days in 2022. The Jakarta images~\cite{zenodo_jakarta} come from cameras on bridges over five waterways in 2018~\cite{jia2024}. All boxes belong to one class, litter. Images were resized on import so that their longer side is at most 1,920~px. Whole recording sessions were assigned to the training, validation or test split, so near-identical frames never appear in two splits; the resulting split holds 74, 8 and 18\% of the images.
+
+\begin{table}[t]
+\caption{Data Used in This Study}
+\label{tab:data}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}l>{\raggedright\arraybackslash}p{27mm}rrrr@{}}
+\toprule
+Site & Setting & Train & Val & Test & Boxes\\
+\midrule
+TUD-GV & campus drainage canal, semi-controlled experiments (Delft, 2021) & 1{,}139 & 117 & 245 & 8{,}181\\
+Oostpoort & urban canal, time-lapse from a tower (Delft, 2022) & 409 & 40 & 113 & 1{,}014\\
+Jakarta & bridge cameras over five waterways (2018) & 364 & 60 & 102 & 11{,}064\\
+\midrule
+Total & & 1{,}912 & 217 & 460 & 20{,}259\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Detector Training}
+YOLOv8n and YOLOv8s initialised with COCO weights were fine-tuned with the Ultralytics implementation~\cite{yolov8} at an input size of 1,280~px, because many litter items are only a few tens of pixels wide. Training used batch size 8, at most 100 epochs with early stopping (patience 20) and the default augmentations, on one NVIDIA RTX 5060 Ti (16~GB). Each detector was trained once.
+
+\subsection{Evaluation}
+Predictions are matched greedily to ground truth in descending score order at IoU $\ge 0.5$. We report precision (P), recall (R), F1 and false positives per image (FPPI) at the validation-chosen threshold, and AP$_{50}$ and AP$_{50:95}$ (101-point interpolation) over the full candidate list ranked by each method's score. AP does not depend on a threshold; F1 and FPPI describe the operating point that a monitoring system would use~\cite{kuzucu2024}. As a check, the Ultralytics evaluator, which keeps detections down to a confidence of 0.001, reports mAP$_{50}$ of 0.801 (YOLOv8n) and 0.832 (YOLOv8s) on the same test set; our AP$_{50}$ is lower because our candidate pool stops at 0.05.
+
+\subsection{Condition Subsets}
+Every validation and test image receives an image-level glare score, the share of pixels that meet the condition in~\eqref{eq:glare}, and an image-level turbidity score, \eqref{eq:turbidity} computed on the whole frame. Images in the top 20\% of the 677 validation and test images are tagged Glare or Turbid, and Normal images carry neither tag; we checked the tagged test images by eye. In the test set, the Glare subset holds 97 images, 90 of them from Oostpoort and mostly showing bright sky reflected on dark canal water, and the Turbid subset holds 95 images, all from TUD-GV. Condition and site are therefore confounded, so we also report the three sites separately.
+
+\section{Results}
+\subsection{Overall Performance}
+Table~\ref{tab:overall} gives the results on all test images. For YOLOv8n, tuning the threshold alone (B2) left F1 at 0.736 but lowered FPPI from 2.15 to 1.88. P1 raised recall to 0.747 but raised FPPI by 81\% and lowered F1 to 0.695. P2 reached F1 0.737 with the highest precision (0.800) and the lowest FPPI (1.45, 23\% below B2), at the cost of 2.8 points of recall. Its AP$_{50}$ equals that of B2 (0.766): P2 did not rank the candidates better overall; it changed which of them are kept. For YOLOv8s, P1 again lost F1 (0.746 against 0.768). P2 gained 0.003 F1 over B2 with higher recall (0.740 against 0.725) but more false positives (FPPI 1.51 against 1.38) and a lower AP$_{50}$ (0.775 against 0.798). On validation data, P2 had exceeded B2 by 0.005 (YOLOv8n) and 0.004 (YOLOv8s) F1. With one training run per detector and no confidence intervals, F1 differences below about 0.01 should be read as ties.
+
+\begin{table}[t]
+\caption{Results on All 460 Test Images (3,906 Objects). $\tau$ Is Chosen on the Validation Set; B1 Uses 0.25. Bold: Best F1 and Lowest FPPI per Detector.}
+\label{tab:overall}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3.6pt}
+\begin{tabular}{@{}lccccccc@{}}
+\toprule
+Method & $\tau$ & P & R & F1 & FPPI & AP$_{50}$ & AP$_{50:95}$\\
+\midrule
+\multicolumn{8}{@{}l}{\textit{YOLOv8n}}\\
+B1 & 0.250 & 0.743 & 0.730 & 0.736 & 2.146 & 0.766 & 0.462\\
+B2 & 0.274 & 0.762 & 0.712 & 0.736 & 1.883 & 0.766 & 0.462\\
+P1 & 0.411 & 0.651 & 0.747 & 0.695 & 3.404 & 0.725 & 0.436\\
+P2 & 0.500 & 0.800 & 0.684 & \textbf{0.737} & \textbf{1.454} & 0.766 & 0.462\\
+\midrule
+\multicolumn{8}{@{}l}{\textit{YOLOv8s}}\\
+B1 & 0.250 & 0.728 & 0.800 & 0.762 & 2.535 & 0.798 & 0.481\\
+B2 & 0.395 & 0.817 & 0.725 & 0.768 & \textbf{1.380} & 0.798 & 0.481\\
+P1 & 0.478 & 0.756 & 0.736 & 0.746 & 2.022 & 0.770 & 0.458\\
+P2 & 0.500 & 0.806 & 0.740 & \textbf{0.772} & 1.509 & 0.775 & 0.462\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table*}[t]
+\caption{F1 and False Positives per Image (FPPI) by Condition Subset and Site. Bold: Best Value per Column and Detector.}
+\label{tab:subsets}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4.2pt}
+\begin{tabular}{@{}lcccccccccccc@{}}
+\toprule
+ & \multicolumn{2}{c}{Normal} & \multicolumn{2}{c}{Glare} & \multicolumn{2}{c}{Turbid} & \multicolumn{2}{c}{TUD-GV} & \multicolumn{2}{c}{Oostpoort} & \multicolumn{2}{c}{Jakarta}\\
+ & \multicolumn{2}{c}{\scriptsize 273 img, 3{,}433 obj} & \multicolumn{2}{c}{\scriptsize 97 img, 127 obj} & \multicolumn{2}{c}{\scriptsize 95 img, 366 obj} & \multicolumn{2}{c}{\scriptsize 245 img, 1{,}024 obj} & \multicolumn{2}{c}{\scriptsize 113 img, 122 obj} & \multicolumn{2}{c}{\scriptsize 102 img, 2{,}760 obj}\\
+\cmidrule(lr){2-3} \cmidrule(lr){4-5} \cmidrule(lr){6-7} \cmidrule(lr){8-9} \cmidrule(lr){10-11} \cmidrule(lr){12-13}
+Method & F1 & FPPI & F1 & FPPI & F1 & FPPI & F1 & FPPI & F1 & FPPI & F1 & FPPI\\
+\midrule
+\multicolumn{13}{@{}l}{\textit{YOLOv8n}}\\
+B1 & \textbf{0.716} & 3.19 & 0.653 & 1.03 & 0.960 & 0.26 & 0.846 & 1.40 & 0.633 & 0.95 & \textbf{0.691} & 5.26\\
+B2 & 0.714 & 2.81 & 0.675 & 0.90 & 0.964 & 0.23 & 0.857 & 1.27 & 0.652 & 0.82 & 0.684 & 4.52\\
+P1 & 0.687 & 4.66 & 0.545 & 1.77 & 0.833 & 1.51 & 0.736 & 2.91 & 0.519 & 1.65 & 0.688 & 6.53\\
+P2 & 0.710 & \textbf{2.21} & \textbf{0.736} & \textbf{0.57} & \textbf{0.968} & \textbf{0.19} & \textbf{0.880} & \textbf{1.02} & \textbf{0.701} & \textbf{0.50} & 0.670 & \textbf{3.56}\\
+\midrule
+\multicolumn{13}{@{}l}{\textit{YOLOv8s}}\\
+B1 & 0.741 & 4.05 & 0.770 & 0.54 & 0.964 & 0.21 & 0.884 & 0.98 & 0.821 & 0.29 & \textbf{0.711} & 8.76\\
+B2 & 0.743 & \textbf{2.19} & \textbf{0.816} & \textbf{0.35} & \textbf{0.972} & \textbf{0.14} & \textbf{0.911} & \textbf{0.69} & \textbf{0.847} & \textbf{0.19} & 0.701 & \textbf{4.36}\\
+P1 & 0.721 & 3.14 & 0.751 & 0.63 & 0.959 & 0.29 & 0.868 & 1.19 & 0.806 & 0.34 & 0.687 & 5.88\\
+P2 & \textbf{0.748} & 2.40 & 0.807 & \textbf{0.35} & 0.969 & 0.15 & 0.910 & 0.70 & 0.837 & \textbf{0.19} & 0.708 & 4.92\\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Conditions and Sites}
+Table~\ref{tab:subsets} and Fig.~\ref{fig:delta} break the results down. P1 was worse than B2 on almost every subset, most of all on TUD-GV and on the Turbid subset, where it raised the FPPI of YOLOv8n from 0.23 to 1.51. With YOLOv8n, P2 improved F1 on the two canal sites (TUD-GV $+0.023$, Oostpoort $+0.049$) and on the Glare subset ($+0.061$, with FPPI falling from 0.90 to 0.57), but lost 0.014 in Jakarta. With YOLOv8s, every change of P2 relative to B2 lies within 0.01 F1.
+
+Counting boxes makes the mechanism visible. Relative to B2, P2 with YOLOv8n kept 307 fewer boxes, with 197 fewer false and 110 fewer true positives: 64\% of the boxes it removed were false, against 24\% of all boxes that B2 kept. The removals were almost all false at TUD-GV (62 of 63) and mostly false on Glare images (32 of 35) and at Oostpoort (37 of 45), but only half false in Jakarta (98 of 199), where they cost as many true detections as they saved false ones. P1, in contrast, kept 837 more boxes than B2, and 700 of them were false. Fig.~\ref{fig:qual} shows both faces of its rescue rules on two frames.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig_delta_vs_b2.png}
+\caption{Change of P1 and P2 relative to the validation-tuned threshold (B2) on all test images, the condition subsets (top four rows) and the three sites (bottom three rows). Left: difference in F1. Right: ratio of false positives per image, on a logarithmic scale. Filled circles: YOLOv8n; open squares: YOLOv8s. Values come from one training run per detector.}
+\label{fig:delta}
+\end{figure}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig_qualitative.jpg}
+\caption{Decisions of P1 compared with B2 on two YOLOv8n test frames (crops). White: ground truth; dark blue: kept and correct; light blue, thick: object recovered by P1 that B2 dropped; vermilion: kept false alarm. Labels on recovered boxes give the rescored likelihood $p$ and the rule with the highest firing strength. (a) Jakarta: the rescue rules recover eight small items and add three false alarms. (b) TUD-GV: the same rules add eight false alarms on natural debris in murky water.}
+\label{fig:qual}
+\end{figure*}
+
+\subsection{What the Rules Learned}
+Table~\ref{tab:crossovers} and Fig.~\ref{fig:mf} compare the membership functions. Because the P1 breakpoints for turbidity and contrast are training medians, about half of all test candidates of YOLOv8n count as Murky (48\%) or High contrast (43\%), so the rescue rules R4 and R12 fired far more often than intended. P1 promoted 873 boxes that B2 had dropped (median confidence 0.17), and for 536 of them R4 or R12 was the strongest Medium or High rule.
+
+The tuner moved the YOLOv8n breakpoints for glare from 0.10 to 0.65, for turbidity from 0.13 to 0.43 and for contrast from 0.09 to 0.76. As a result, only 0.2\% of the test candidates count as High glare, 6.2\% as Murky and 0.3\% as High contrast: the glare and turbidity cues are, in practice, switched off. Most medium-confidence boxes now receive exactly $p = 0.5$, because only R9 fires for them, and the tie-breaking term turns the threshold $\tau = 0.50027$ into a confidence threshold of 0.274 for these boxes, the value that B2 selected. P2 therefore behaves as B2 plus two vetoes. R6 (tiny and low contrast) accounts for 295 of its 307 removals: of the boxes kept by B2, P2 removed 295 of the 343 with some Tiny membership, that is, an area below about 700~px$^2$ (about 26~px on a side in a 1920$\times$1080 frame), but only 12 of the other 3,303. Those 12 were vetoed by R3 (medium confidence, glare, low contrast), all at Oostpoort. For YOLOv8s, the tuner lowered the Medium/High confidence boundary to 0.32 and moved the turbidity breakpoint to 0.90, so that no test candidate counts as Murky. This system acts as a lower threshold (the least confident kept box has $c = 0.286$, against 0.395 for B2) plus the same size veto: it added 249 boxes and removed 132, most of both in Jakarta.
+
+The validation AUC of each input for separating true from false candidates (Table~\ref{tab:crossovers}) explains part of this. Confidence separated them best (0.82 and 0.84), followed by size (0.72 and 0.74), glare (0.66 and 0.65) and contrast (0.65 and 0.63). Turbidity, one value shared by all boxes of an image, carried no information (0.51). The glare AUC lies above 0.5, which means that true detections contain more bright, colourless pixels than false ones; white plastic meets the glare test. This runs against the intent of rules R3 and R7 and explains why the tuner pushed the glare breakpoint towards the top of its range.
+
+\begin{table}[t]
+\caption{Crossover Points (Membership 0.5) of the Hand-Designed (P1) and Tuned (P2) Membership Functions for YOLOv8n (n) and YOLOv8s (s), With the Validation AUC of Each Input}
+\label{tab:crossovers}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3.2pt}
+\begin{tabular}{@{}llcccc@{}}
+\toprule
+Input (AUC n / s) & Boundary & P1-n & P1-s & P2-n & P2-s\\
+\midrule
+Confidence (0.82 / 0.84) & Low/Medium & 0.25 & 0.25 & 0.10 & 0.28\\
+ & Medium/High & 0.55 & 0.55 & 0.60 & 0.32\\
+Glare (0.66 / 0.65) & Low/High & 0.10 & 0.10 & 0.65 & 0.50\\
+Turbidity (0.51 / 0.51) & Clear/Murky & 0.13 & 0.13 & 0.43 & 0.90\\
+Size (0.72 / 0.74) & Tiny/Small & 0.43 & 0.41 & 0.28 & 0.46\\
+ & Small/Large & 0.53 & 0.52 & 0.85 & 0.70\\
+Contrast (0.65 / 0.63) & Low/High & 0.09 & 0.09 & 0.76 & 0.47\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig_membership.png}
+\caption{Membership functions of the five inputs and the output for YOLOv8n. Solid: hand-designed (P1), with breakpoints from training-set percentiles. Dashed: tuned on validation data (P2). After tuning, almost all candidates fall in the Low glare, Clear turbidity and Low contrast terms.}
+\label{fig:mf}
+\end{figure}
+
+\subsection{Ablation}
+Table~\ref{tab:ablation} removes one input at a time: its clauses are deleted from every rule, duplicate rules are merged and $\tau$ is re-tuned. For P1, removing turbidity or contrast raised F1 (by 0.030 and 0.037 with YOLOv8n) and cut FPPI by more than one false positive per image, which confirms that these two cues, as hand-set, did harm; removing size lowered F1 by 0.034. For P2 with YOLOv8n, removing turbidity changed nothing, since the cue was already off, while removing glare lowered F1 by 0.025 and raised FPPI by 1.12. The latter is not evidence that glare information helps: without its glare clause, R3 has the same antecedent as R9 but a lower consequent, so the ablated system differs in structure, not only in information. With YOLOv8s, no removal changed the F1 of P2 by more than 0.013.
+
+\begin{table}[t]
+\caption{Ablation on All Test Images: Change in F1 and FPPI When One Input Is Removed From Every Rule ($\tau$ Re-Tuned)}
+\label{tab:ablation}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3.2pt}
+\begin{tabular}{@{}llcccc@{}}
+\toprule
+Removed input & & P1-n & P2-n & P1-s & P2-s\\
+\midrule
+None (full system) & F1 & 0.695 & 0.737 & 0.746 & 0.772\\
+ & FPPI & 3.40 & 1.45 & 2.02 & 1.51\\
+\midrule
+Glare $g$ & $\Delta$F1 & $\phantom{+}0.000$ & $-0.025$ & $-0.002$ & $\phantom{+}0.000$\\
+ & $\Delta$FPPI & $+0.02$ & $+1.12$ & $+1.04$ & $-0.02$\\
+\midrule
+Turbidity $t$ & $\Delta$F1 & $+0.030$ & $\phantom{+}0.000$ & $+0.005$ & $\phantom{+}0.000$\\
+ & $\Delta$FPPI & $-1.20$ & $\phantom{+}0.00$ & $-0.16$ & $\phantom{+}0.00$\\
+\midrule
+Size $s$ & $\Delta$F1 & $-0.034$ & $\phantom{+}0.000$ & $-0.023$ & $-0.013$\\
+ & $\Delta$FPPI & $+0.99$ & $+0.40$ & $+1.58$ & $-0.32$\\
+\midrule
+Contrast $k$ & $\Delta$F1 & $+0.037$ & $-0.009$ & $+0.008$ & $+0.001$\\
+ & $\Delta$FPPI & $-1.09$ & $-0.04$ & $+0.28$ & $+0.15$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+
+\subsection{Qualitative Examples and Runtime}
+Fig.~\ref{fig:qual} shows both sides of the rescue rules. In a dense Jakarta frame they recover eight small items that B2 dropped, at the cost of three false alarms; in a TUD-GV frame with leaves and other natural debris on murky water they add eight false alarms and recover nothing. In our pipeline, YOLOv8n and YOLOv8s inference took 14.1 and 14.9~ms per test image on the GPU, cue extraction 13.2~ms on the CPU (AMD Ryzen~5 5600G) and fuzzy inference 0.02~ms. The layer thus roughly doubles the processing time per frame, almost entirely for cue extraction, which could be moved to the GPU.
+
+\section{Discussion}
+\textit{Why the hand-designed system failed.} Splitting turbidity and contrast at their training medians made Murky and High contrast describe half of all images and boxes rather than the unusual ones. Combined with rules that rescue low-confidence boxes, this turned many weak candidates into detections, and at TUD-GV, with its green-brown water and natural debris, nearly all of them were false. Linguistic terms have to be calibrated to what is unusual before rules built on them can be trusted.
+
+\textit{What the tuned system offers.} The tuned system is an interpretable, size-aware threshold: each veto can be traced to one rule with a physical meaning, such as a box smaller than about 26~px whose confidence lies in the Medium range (below about 0.6). This helped on the canal sites, where small medium-confidence boxes were mostly false, and hurt in Jakarta, where dense small litter is real. A single global threshold cannot express such a rule, but a threshold that depends on box size or on the site could. Comparing against such baselines, and against post-hoc calibrators~\cite{kuzucu2024}, is needed before claiming that the fuzzy layer adds more than a size-dependent threshold. Because AP$_{50}$ did not improve, the benefit lies in the operating point, not in a better ranking of candidates.
+
+\textit{Detector strength.} The gains vanished with YOLOv8s, which already ranks candidates better (AP$_{50}$ 0.798 against 0.766) and leaves less for a post-hoc layer to correct.
+
+\textit{Cue design.} As defined, the glare cue cannot tell glint from white plastic, and the image-level turbidity cue cannot separate boxes within one image; moreover, all turbid test images came from one site. Cues measured relative to the surrounding water, or temporal cues such as whether a bright patch persists across frames, are natural next steps.
+
+\textit{Limitations.} Each detector was trained once and no confidence intervals were computed; condition subsets are confounded with site; tuning and testing used the same three sites, so transfer to an unseen site remains untested; the clause-deletion ablation changes the rule structure; and the candidate pool is limited to confidences of at least 0.05 and 100 boxes per image.
+
+\section{Conclusion}
+A Mamdani fuzzy layer on top of YOLOv8 can replace a single confidence threshold with a small set of readable decisions. With hand-set membership functions it made floating-litter detection worse; with membership functions tuned on validation data it matched the tuned-threshold baseline overall and, for YOLOv8n, cut false positives on glare-dominated canal images by about a third. The tuned rules relied on box size and confidence rather than on the glare and turbidity cues they were designed around, which is itself a useful lesson for cue design. Future work will compare against size- and site-dependent thresholds and post-hoc calibration, redesign the glare cue so that white plastic does not trigger it, add temporal cues, test on unseen sites and repeat training with several seeds.
+
+\section*{Acknowledgment}
+The authors thank the creators of the TU Delft--Green Village, Oostpoort and Jakarta datasets for making them openly available, and the course instructor, Saddaduzzaman, Department of CSE, BUBT, for his guidance.
+
+\begin{thebibliography}{00}
+\bibitem{cottom2024} J. W. Cottom, E. Cook, and C. A. Velis, ``A local-to-global emissions inventory of macroplastic pollution,'' \textit{Nature}, vol. 633, no. 8028, pp. 101--108, 2024, doi: 10.1038/s41586-024-07758-6.
+\bibitem{jia2024} T. Jia, R. de Vries, Z. Kapelan, T. H. M. van Emmerik, and R. Taormina, ``Detecting floating litter in freshwater bodies with semi-supervised deep learning,'' \textit{Water Res.}, vol. 266, Art. no. 122405, 2024, doi: 10.1016/j.watres.2024.122405.
+\bibitem{jia2026} T. Jia, R. Taormina, R. de Vries, Z. Kapelan, T. H. M. van Emmerik, P. Vriend, and I. Okkerman, ``A semi-supervised learning-based framework for quantifying litter fluxes in river systems,'' \textit{Water Res.}, vol. 289, Art. no. 124833, 2026, doi: 10.1016/j.watres.2025.124833.
+\bibitem{kataoka2024} T. Kataoka, T. Yoshida, and N. Yamamoto, ``Instance segmentation models for detecting floating macroplastic debris from river surface images,'' \textit{Front. Earth Sci.}, vol. 12, Art. no. 1427132, 2024, doi: 10.3389/feart.2024.1427132.
+\bibitem{kuzucu2024} S. Kuzucu, K. Oksuz, J. Sadeghi, and P. K. Dokania, ``On calibration of object detectors: Pitfalls, evaluation and baselines,'' in \textit{Computer Vision -- ECCV 2024} (Lecture Notes in Computer Science). Cham, Switzerland: Springer, 2024, pp. 185--204, doi: 10.1007/978-3-031-72664-4\_11.
+\bibitem{cao2024} J. Cao \textit{et al.}, ``Fuzzy inference system with interpretable fuzzy rules: Advancing explainable artificial intelligence for disease diagnosis---A comprehensive review,'' \textit{Inf. Sci.}, vol. 662, Art. no. 120212, 2024, doi: 10.1016/j.ins.2024.120212.  % (not read in full: cited from its abstract)
+\bibitem{tanveer2024} M. Tanveer \textit{et al.}, ``Fuzzy deep learning for the diagnosis of Alzheimer's disease: Approaches and challenges,'' \textit{IEEE Trans. Fuzzy Syst.}, vol. 32, no. 10, pp. 5477--5492, Oct. 2024, doi: 10.1109/TFUZZ.2024.3409412.  % (not read in full: cited from its abstract)
+\bibitem{yolov8} G. Jocher, A. Chaurasia, and J. Qiu, ``Ultralytics YOLOv8,'' software, version 8.0.0, 2023. [Online]. Available: \url{https://github.com/ultralytics/ultralytics}
+\bibitem{jia2023} T. Jia, A. J. Vallendar, R. de Vries, Z. Kapelan, and R. Taormina, ``Advancing deep learning-based detection of floating litter using a novel open dataset,'' \textit{Front. Water}, vol. 5, Art. no. 1298465, 2023, doi: 10.3389/frwa.2023.1298465.
+\bibitem{yolov9} C.-Y. Wang, I.-H. Yeh, and H.-Y. M. Liao, ``YOLOv9: Learning what you want to learn using programmable gradient information,'' in \textit{Computer Vision -- ECCV 2024} (Lecture Notes in Computer Science). Cham, Switzerland: Springer, 2024, pp. 1--21, doi: 10.1007/978-3-031-72751-1\_1.  % (not read in full: cited from its abstract)
+\bibitem{yolov10} A. Wang, H. Chen, L. Liu, K. Chen, Z. Lin, J. Han, and G. Ding, ``YOLOv10: Real-time end-to-end object detection,'' in \textit{Advances in Neural Information Processing Systems}, vol. 37, 2024, pp. 107984--108011, doi: 10.52202/079017-3429.  % (not read in full: cited from its abstract)
+\bibitem{rtdetr} Y. Zhao, W. Lv, S. Xu, J. Wei, G. Wang, Q. Dang, Y. Liu, and J. Chen, ``DETRs beat YOLOs on real-time object detection,'' in \textit{Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit. (CVPR)}, 2024, pp. 16965--16974, doi: 10.1109/CVPR52733.2024.01605.  % (not read in full: cited from its abstract)
+\bibitem{popordanoska2024} T. Popordanoska, A. Tiulpin, and M. B. Blaschko, ``Beyond classification: Definition and density-based estimation of calibration in object detection,'' in \textit{Proc. IEEE/CVF Winter Conf. Appl. Comput. Vis. (WACV)}, 2024, pp. 574--583, doi: 10.1109/WACV57701.2024.00064.  % (not read in full: cited from its abstract)
+\bibitem{zenodo_tudgv} T. Jia, A. J. Vallendar, R. de Vries, Z. Kapelan, and R. Taormina, ``TUD-GV dataset for floating litter detection (object detection task),'' Zenodo, dataset, version v1, 2024, doi: 10.5281/zenodo.13730228.
+\bibitem{zenodo_oostpoort} T. Jia, R. de Vries, Z. Kapelan, and R. Taormina, ``Oostpoort dataset for floating litter detection,'' Zenodo, dataset, version v1, 2024, doi: 10.5281/zenodo.13730298.
+\bibitem{zenodo_jakarta} C. van Lieshout, ``riverplasticdetection: Automated river plastic monitoring using deep learning and cameras,'' Zenodo, software and data, version 3, 2020, doi: 10.5281/zenodo.3817117.
+\end{thebibliography}
+
+\end{document}
